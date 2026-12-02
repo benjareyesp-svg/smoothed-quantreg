@@ -6,7 +6,16 @@ with a generic optimizer while shrinking gamma toward zero.
 """
 
 import numpy as np
-from statsmodels.base.model import GenericLikelihoodModel
+from scipy import stats
+from scipy.stats import norm
+from statsmodels.base.model import (
+    GenericLikelihoodModel,
+    GenericLikelihoodModelResults,
+    LikelihoodModelResults,
+)
+from statsmodels.regression import quantile_regression as qr
+
+BANDWIDTHS = {"hsheather": qr.hall_sheather, "bofinger": qr.bofinger, "chamberlain": qr.chamberlain}
 
 
 def check_loss(u, q):
@@ -43,6 +52,28 @@ def smoothed_check_deriv2(u, q, gamma):
     return inside / gamma
 
 
+def quantreg_cov(exog, endog, resid, q, vcov="robust", kernel="epa", bandwidth="hsheather"):
+    """QuantReg's kernel covariance (Powell sandwich for vcov="robust")."""
+    kern = qr.kernels[kernel]
+    nobs = exog.shape[0]
+    bw = BANDWIDTHS[bandwidth]
+
+    iqre = stats.scoreatpercentile(resid, 75) - stats.scoreatpercentile(resid, 25)
+    h = bw(nobs, q)
+    h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+
+    if vcov == "robust":
+        fhat = kern(resid / h) / h
+        xfx = (exog.T * fhat) @ exog
+        if not np.all(np.isfinite(xfx)):
+            return np.full(xfx.shape, np.nan)
+        xfxi = np.linalg.pinv(xfx)
+        return q * (1 - q) * xfxi @ (exog.T @ exog) @ xfxi
+
+    fhat0 = np.sum(kern(resid / h)) / (nobs * h)
+    return q * (1 - q) / fhat0**2 * np.linalg.pinv(exog.T @ exog)
+
+
 class QuantRegSmoothed(GenericLikelihoodModel):
     """Maximizes loglike = -sum(smoothed_check(y - X @ params))."""
 
@@ -68,9 +99,11 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         return -(self.exog.T * w) @ self.exog
 
     def fit_continuation(self, gamma_start=1.0, gamma_end=1e-4, shrink=4.0,
-                         start_params=None, method="bfgs", maxiter=200):
+                         start_params=None, method="bfgs", maxiter=200,
+                         vcov="robust", kernel="epa", bandwidth="hsheather"):
         """Fit at gamma_start, divide gamma by shrink and refit from the previous
-        params, until gamma_end. Starts from OLS when start_params is None."""
+        params, until gamma_end. Starts from OLS when start_params is None.
+        vcov, kernel and bandwidth are as in QuantReg.fit."""
         if shrink <= 1:
             raise ValueError("shrink must be > 1")
         if start_params is None:
@@ -87,6 +120,13 @@ class QuantRegSmoothed(GenericLikelihoodModel):
             if gamma <= gamma_end:
                 break
             gamma = max(gamma / shrink, gamma_end)
+
+        cov = quantreg_cov(self.exog, self.endog, self._resid(params), self.q,
+                           vcov=vcov, kernel=kernel, bandwidth=bandwidth)
+        mlefit = LikelihoodModelResults(self, params, normalized_cov_params=cov)
+        mlefit.mle_retvals = res.mle_retvals
+        mlefit.mle_settings = res.mle_settings
+        res = GenericLikelihoodModelResults(self, mlefit)
 
         res.n_stages = n_stages
         return res

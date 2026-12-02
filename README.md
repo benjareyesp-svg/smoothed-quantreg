@@ -2,7 +2,7 @@
 
 A prototype `QuantRegSmoothed` for statsmodels, in the context of [statsmodels#9182](https://github.com/statsmodels/statsmodels/issues/9182).
 
-The check function is replaced by a Huber-type smoothing with width `gamma`, quadratic on `[(q - 1) * gamma, q * gamma]` and linear outside, as in Chen (2007). The model subclasses `GenericLikelihoodModel` with analytic score and Hessian, and `fit_continuation` shrinks `gamma` toward zero, warm starting each stage from the previous solution.
+The check function is replaced by a Huber-type smoothing with width `gamma`, quadratic on `[(q - 1) * gamma, q * gamma]` and linear outside, as in Chen (2007). The model subclasses `GenericLikelihoodModel` with analytic score and Hessian, and `fit_continuation` shrinks `gamma` toward zero, warm starting each stage from the previous solution, and reports `QuantReg`'s kernel-based standard errors.
 
 ## Running
 
@@ -57,7 +57,8 @@ Base M5 MacBook Pro, Student t(3) noise, best of 3 runs. The last column is the 
 
 ## Notes
 
-- The Hessian of the smoothed objective is singular once few residuals fall inside the quadratic band, so stages use BFGS with `skip_hessian=True`. Covariance estimation for this model is the subject of [statsmodels#9184](https://github.com/statsmodels/statsmodels/issues/9184).
+- The Hessian of the smoothed objective is singular once few residuals fall inside the quadratic band, so stages use BFGS with `skip_hessian=True`.
+- Standard errors use `QuantReg`'s kernel covariance (`vcov="robust"` for the Powell sandwich, or `vcov="iid"`) at the final params, in place of the inverse Hessian. The robust standard errors match R's `summary(rq(...), se = "ker")` on the Engel data. The Powell sandwich is on statsmodels `main` and is not yet in the 0.15.0 release. Related: [statsmodels#9184](https://github.com/statsmodels/statsmodels/issues/9184).
 - Related prototype for scikit-learn using SAGA: [quantile-saga](https://github.com/benjareyesp-svg/quantile-saga).
 
 ## References
